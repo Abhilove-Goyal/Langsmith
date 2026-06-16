@@ -4,15 +4,39 @@ import os
 from dotenv import load_dotenv
 from langchain_community.document_loaders import PyPDFLoader
 from langchain.text_splitter import RecursiveCharacterTextSplitter
-from langchain_openai import OpenAIEmbeddings, ChatOpenAI
+from langchain_community.embeddings import HuggingFaceEmbeddings
+from langchain_openai import ChatOpenAI
 from langchain_community.vectorstores import FAISS
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.runnables import RunnableParallel, RunnablePassthrough, RunnableLambda
 from langchain_core.output_parsers import StrOutputParser
+from settings import Settings
+
+os.environ['LANGCHAIN_PROJECT']="RAG Chatbot"
 
 load_dotenv()  # expects OPENAI_API_KEY in .env
 
 PDF_PATH = "islr.pdf"  # <-- change to your PDF filename
+
+if Settings.use_local_model:
+    # Using local Ollama model
+    llm = ChatOpenAI(
+        model=Settings.llm_model,
+        api_key="ollama",  # dummy key for local models
+        base_url="http://localhost:11434/v1",
+         temperature=0,
+        max_tokens=256,
+    )
+else:
+    # Using OpenRouter (if you have credits)
+    llm = ChatOpenAI(
+        model=Settings.llm_model,
+        api_key=Settings.openrouter_api_key,
+        base_url="https://openrouter.ai/api/v1",
+        temperature=0,
+        max_tokens=256,
+    )
+
 
 # 1) Load PDF
 loader = PyPDFLoader(PDF_PATH)
@@ -23,7 +47,7 @@ splitter = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=150)
 splits = splitter.split_documents(docs)
 
 # 3) Embed + index
-emb = OpenAIEmbeddings(model="text-embedding-3-small")
+emb = HuggingFaceEmbeddings(model_name=Settings.embedding_model)
 vs = FAISS.from_documents(splits, emb)
 retriever = vs.as_retriever(search_type="similarity", search_kwargs={"k": 4})
 
@@ -34,7 +58,7 @@ prompt = ChatPromptTemplate.from_messages([
 ])
 
 # 5) Chain
-llm = ChatOpenAI(model="gpt-4o-mini", temperature=0)
+# llm = ChatOpenAI(model="gpt-4o-mini", temperature=0)
 def format_docs(docs): return "\n\n".join(d.page_content for d in docs)
 
 parallel = RunnableParallel({

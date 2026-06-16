@@ -10,11 +10,13 @@ from langsmith import traceable
 
 from langchain_community.document_loaders import PyPDFLoader
 from langchain.text_splitter import RecursiveCharacterTextSplitter
-from langchain_openai import OpenAIEmbeddings, ChatOpenAI
+from langchain_community.embeddings import HuggingFaceEmbeddings
+from langchain_openai import ChatOpenAI
 from langchain_community.vectorstores import FAISS
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.runnables import RunnableParallel, RunnablePassthrough, RunnableLambda
 from langchain_core.output_parsers import StrOutputParser
+from settings import Settings
 
 load_dotenv()
 
@@ -36,7 +38,7 @@ def split_documents(docs, chunk_size=1000, chunk_overlap=150):
 
 @traceable(name="build_vectorstore")
 def build_vectorstore(splits, embed_model_name: str):
-    emb = OpenAIEmbeddings(model=embed_model_name)
+    emb = HuggingFaceEmbeddings(model_name=embed_model_name)
     return FAISS.from_documents(splits, emb)
 
 # ----------------- cache key / fingerprint -----------------
@@ -61,7 +63,7 @@ def _index_key(pdf_path: str, chunk_size: int, chunk_overlap: int, embed_model_n
 # ----------------- explicitly traced load/build runs -----------------
 @traceable(name="load_index", tags=["index"])
 def load_index_run(index_dir: Path, embed_model_name: str):
-    emb = OpenAIEmbeddings(model=embed_model_name)
+    emb = HuggingFaceEmbeddings(model_name=embed_model_name)
     return FAISS.load_local(
         str(index_dir),
         emb,
@@ -88,9 +90,11 @@ def load_or_build_index(
     pdf_path: str,
     chunk_size: int = 1000,
     chunk_overlap: int = 150,
-    embed_model_name: str = "text-embedding-3-small",
+    embed_model_name: str = None,
     force_rebuild: bool = False,
 ):
+    if embed_model_name is None:
+        embed_model_name = Settings.embedding_model
     key = _index_key(pdf_path, chunk_size, chunk_overlap, embed_model_name)
     index_dir = INDEX_ROOT / key
     cache_hit = index_dir.exists() and not force_rebuild
@@ -100,7 +104,24 @@ def load_or_build_index(
         return build_index_run(pdf_path, index_dir, chunk_size, chunk_overlap, embed_model_name)
 
 # ----------------- model, prompt, and pipeline -----------------
-llm = ChatOpenAI(model="gpt-4o-mini", temperature=0)
+if Settings.use_local_model:
+    # Using local Ollama model
+    llm = ChatOpenAI(
+        model=Settings.llm_model,
+        api_key="ollama",  # dummy key for local models
+        base_url="http://localhost:11434/v1",
+         temperature=0,
+        max_tokens=256,
+    )
+else:
+    # Using OpenRouter (if you have credits)
+    llm = ChatOpenAI(
+        model=Settings.llm_model,
+        api_key=Settings.openrouter_api_key,
+        base_url="https://openrouter.ai/api/v1",
+        temperature=0,
+        max_tokens=256,
+    )
 
 prompt = ChatPromptTemplate.from_messages([
     ("system", "Answer ONLY from the provided context. If not found, say you don't know."),
@@ -111,7 +132,9 @@ def format_docs(docs):
     return "\n\n".join(d.page_content for d in docs)
 
 @traceable(name="setup_pipeline", tags=["setup"])
-def setup_pipeline(pdf_path: str, chunk_size=1000, chunk_overlap=150, embed_model_name="text-embedding-3-small", force_rebuild=False):
+def setup_pipeline(pdf_path: str, chunk_size=1000, chunk_overlap=150, embed_model_name=None, force_rebuild=False):
+    if embed_model_name is None:
+        embed_model_name = Settings.embedding_model
     return load_or_build_index(
         pdf_path=pdf_path,
         chunk_size=chunk_size,
@@ -126,9 +149,11 @@ def setup_pipeline_and_query(
     question: str,
     chunk_size: int = 1000,
     chunk_overlap: int = 150,
-    embed_model_name: str = "text-embedding-3-small",
+    embed_model_name: str = None,
     force_rebuild: bool = False,
 ):
+    if embed_model_name is None:
+        embed_model_name = Settings.embedding_model
     vectorstore = setup_pipeline(pdf_path, chunk_size, chunk_overlap, embed_model_name, force_rebuild)
     retriever = vectorstore.as_retriever(search_type="similarity", search_kwargs={"k": 4})
 

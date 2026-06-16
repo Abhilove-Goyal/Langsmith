@@ -1,10 +1,14 @@
 from langchain_openai import ChatOpenAI
 from langchain_core.tools import tool
+import os
 import requests
 from langchain_community.tools import DuckDuckGoSearchRun
 from langchain.agents import create_react_agent, AgentExecutor
 from langchain import hub
 from dotenv import load_dotenv
+from settings import Settings
+
+os.environ['LANGCHAIN_PROJECT'] = "React Agent"
 
 load_dotenv()
 
@@ -21,7 +25,24 @@ def get_weather_data(city: str) -> str:
 
   return response.json()
 
-llm = ChatOpenAI()
+if Settings.use_local_model:
+    # Using local Ollama model
+    llm = ChatOpenAI(
+        model=Settings.llm_model,
+        api_key="ollama",  # dummy key for local models
+        base_url="http://localhost:11434/v1",
+         temperature=0,
+        max_tokens=256,
+    )
+else:
+    # Using OpenRouter (if you have credits)
+    llm = ChatOpenAI(
+        model=Settings.llm_model,
+        api_key=Settings.openrouter_api_key,
+        base_url="https://openrouter.ai/api/v1",
+        temperature=0,
+        max_tokens=256,
+    )
 
 # Step 2: Pull the ReAct prompt from LangChain Hub
 prompt = hub.pull("hwchase17/react")  # pulls the standard ReAct agent prompt
@@ -38,7 +59,8 @@ agent_executor = AgentExecutor(
     agent=agent,
     tools=[search_tool, get_weather_data],
     verbose=True,
-    max_iterations=5
+    max_iterations=5,
+    handle_parsing_errors=True
 )
 
 # What is the release date of Dhadak 2?

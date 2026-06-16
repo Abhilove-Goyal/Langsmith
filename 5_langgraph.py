@@ -9,10 +9,30 @@ from pydantic import BaseModel, Field
 from langsmith import traceable
 from langchain_openai import ChatOpenAI
 from langgraph.graph import StateGraph, START, END
+from settings import Settings
+import os
+os.environ["LANGCHAIN_PROJECT"] = "UPSC"
 
 # ---------- Setup ----------
 load_dotenv()
-model = ChatOpenAI(model="gpt-4o-mini", temperature=0)
+if Settings.use_local_model:
+    # Using local Ollama model
+    model = ChatOpenAI(
+        model=Settings.llm_model,
+        api_key="ollama",  # dummy key for local models
+        base_url="http://localhost:11434/v1",
+         temperature=0,
+        max_tokens=256,
+    )
+else:
+    # Using OpenRouter (if you have credits)
+    model = ChatOpenAI(
+        model=Settings.llm_model,
+        api_key=Settings.openrouter_api_key,
+        base_url="https://openrouter.ai/api/v1",
+        temperature=0,
+        max_tokens=256,
+    )
 
 # ---------- Structured schema & model ----------
 class EvaluationSchema(BaseModel):
